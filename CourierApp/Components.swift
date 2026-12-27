@@ -1,8 +1,54 @@
 import SwiftUI
 
-/// علامة المندوب على الخريطة: شخص راكب دراجة داخل دائرة، مع نبضات عند الاتصال.
+/// لون العلامة الأساسي: أزرق.
+extension Color {
+    static let brandBlue = Color(red: 0.0, green: 0.48, blue: 1.0)
+}
+
+/// سطح زجاجي عائم فوق الخريطة: Liquid Glass في iOS 26، ومادة شفافة قبلها.
+/// الزجاج لطبقة التحكم العائمة فقط حسب قواعد Apple HIG.
+struct GlassSurface: ViewModifier {
+    var cornerRadius: CGFloat = 24
+    var tint: Color?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            if let tint {
+                content.glassEffect(
+                    .regular.tint(tint).interactive(),
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                )
+            } else {
+                content.glassEffect(
+                    .regular.interactive(),
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                )
+            }
+        } else {
+            content
+                .background(
+                    .ultraThinMaterial,
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(.white.opacity(0.25), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.15), radius: 16, y: 6)
+        }
+    }
+}
+
+extension View {
+    func glassSurface(cornerRadius: CGFloat = 24, tint: Color? = nil) -> some View {
+        modifier(GlassSurface(cornerRadius: cornerRadius, tint: tint))
+    }
+}
+
+/// علامة المندوب على الخريطة: شخص راكب دراجة أزرق مع سهم اتجاه، ونبضات عند الاتصال.
 struct CourierMarker: View {
     let isPulsing: Bool
+    var headingDegrees: Double = 0
     @State private var pulse = false
 
     var body: some View {
@@ -10,7 +56,7 @@ struct CourierMarker: View {
             if isPulsing {
                 ForEach(0..<2, id: \.self) { index in
                     Circle()
-                        .stroke(Color.green.opacity(0.5), lineWidth: 2)
+                        .stroke(Color.brandBlue.opacity(0.5), lineWidth: 2)
                         .frame(width: 44, height: 44)
                         .scaleEffect(pulse ? 2.2 : 1)
                         .opacity(pulse ? 0 : 0.8)
@@ -22,8 +68,15 @@ struct CourierMarker: View {
                         )
                 }
             }
+            // سهم الاتجاه يدور مع حركة المندوب على المسار.
+            Image(systemName: "location.north.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color.brandBlue)
+                .offset(y: -30)
+                .rotationEffect(.degrees(headingDegrees))
+                .animation(.linear(duration: 0.1), value: headingDegrees)
             Circle()
-                .fill(Color.green)
+                .fill(Color.brandBlue)
                 .frame(width: 44, height: 44)
                 .overlay(Circle().stroke(.white, lineWidth: 3))
                 .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
@@ -65,39 +118,65 @@ struct PinView: View {
     }
 }
 
-/// زر أساسي بارتفاع 50 حسب قواعد Apple HIG.
+/// زر أساسي أزرق بارتفاع 50: زجاجي بارز في iOS 26، ومصمت قبلها.
 struct PrimaryButton: View {
     let title: String
     let systemImage: String
-    let color: Color
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 50)
+        if #available(iOS 26, *) {
+            Button(action: action) {
+                Label(title, systemImage: systemImage)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(.brandBlue)
+            .controlSize(.large)
+        } else {
+            Button(action: action) {
+                Label(title, systemImage: systemImage)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.brandBlue)
+            .controlSize(.large)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(color)
-        .controlSize(.large)
     }
 }
 
-/// زر ثانوي بارتفاع 50.
+/// زر ثانوي بارتفاع 50: زجاجي في iOS 26، ومحدد قبلها.
 struct SecondaryButton: View {
     let title: String
-    let color: Color
+    var isDestructive = false
     let action: () -> Void
 
     var body: some View {
-        Button(role: color == .red ? .destructive : nil, action: action) {
-            Text(title)
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 50)
+        if #available(iOS 26, *) {
+            Button(role: isDestructive ? .destructive : nil, action: action) {
+                Text(title)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+            }
+            .buttonStyle(.glass)
+            .tint(isDestructive ? .red : .brandBlue)
+            .controlSize(.large)
+        } else {
+            Button(role: isDestructive ? .destructive : nil, action: action) {
+                Text(title)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+            }
+            .buttonStyle(.bordered)
+            .tint(isDestructive ? .red : .brandBlue)
+            .controlSize(.large)
         }
-        .buttonStyle(.bordered)
-        .tint(color)
-        .controlSize(.large)
     }
+}
+
+/// تنسيق المبالغ باليورو.
+func moneyText(_ value: Double) -> String {
+    String(format: "%.2f €", value)
 }

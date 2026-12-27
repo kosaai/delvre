@@ -1,10 +1,33 @@
 import MapKit
 import SwiftUI
 
-/// شاشة المندوب الرئيسية: خريطة Apple حقيقية وبطاقة حالة سفلية.
-/// التصميم على قواعد Apple HIG: هوامش 16، أزرار بارتفاع 50، خطوط نظام، مواد شفافة.
+/// جذر التطبيق: ثلاث تبويبات — الرئيسية، الإحصائيات، الإعدادات.
 struct ContentView: View {
     @State private var viewModel = CourierViewModel()
+    @AppStorage(SettingsKey.appearance) private var appearanceRaw = AppearanceChoice.system.rawValue
+
+    var body: some View {
+        TabView {
+            HomeView(viewModel: viewModel)
+                .tabItem { Label("الرئيسية", systemImage: "map.fill") }
+            StatsView(store: viewModel.stats)
+                .tabItem { Label("الإحصائيات", systemImage: "chart.bar.fill") }
+            SettingsView(store: viewModel.stats)
+                .tabItem { Label("الإعدادات", systemImage: "gearshape.fill") }
+        }
+        .tint(.brandBlue)
+        .preferredColorScheme(
+            (AppearanceChoice(rawValue: appearanceRaw) ?? .system).colorScheme
+        )
+    }
+}
+
+/// شاشة المندوب الرئيسية: خريطة Apple حقيقية وطبقة تحكم زجاجية عائمة.
+/// التصميم على قواعد Apple HIG: هوامش 16، أزرار بارتفاع 50، خطوط نظام، لون أزرق.
+struct HomeView: View {
+    @Bindable var viewModel: CourierViewModel
+    @AppStorage(SettingsKey.mapStyle) private var mapStyleRaw = MapStyleChoice.standard.rawValue
+    @AppStorage(SettingsKey.courierName) private var courierName = "أبو لؤي"
 
     var body: some View {
         ZStack {
@@ -23,16 +46,25 @@ struct ContentView: View {
 
     private var map: some View {
         Map(position: $viewModel.cameraPosition) {
-            if viewModel.routePoints.count > 1 {
-                MapPolyline(coordinates: viewModel.routePoints)
+            // الباقي من المسار: أزرق فاتح متقطع.
+            if viewModel.remainingPoints.count > 1 {
+                MapPolyline(coordinates: viewModel.remainingPoints)
                     .stroke(
-                        Color.accentColor,
+                        Color.brandBlue.opacity(0.45),
                         style: StrokeStyle(
                             lineWidth: 5,
                             lineCap: .round,
                             lineJoin: .round,
-                            dash: viewModel.phase == .orderOffer ? [2, 8] : []
+                            dash: [2, 8]
                         )
+                    )
+            }
+            // المقطوع من المسار: أزرق مصمت.
+            if viewModel.travelledPoints.count > 1 {
+                MapPolyline(coordinates: viewModel.travelledPoints)
+                    .stroke(
+                        Color.brandBlue,
+                        style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round)
                     )
             }
             if let order = viewModel.order {
@@ -40,14 +72,17 @@ struct ContentView: View {
                     PinView(systemName: "fork.knife", color: .orange, label: order.restaurantName)
                 }
                 Annotation("العميل", coordinate: order.customerCoordinate) {
-                    PinView(systemName: "house.fill", color: .blue, label: order.customerName)
+                    PinView(systemName: "house.fill", color: .brandBlue, label: order.customerName)
                 }
             }
             Annotation("موقعي", coordinate: viewModel.courierCoordinate) {
-                CourierMarker(isPulsing: viewModel.phase == .goingOnline || viewModel.phase == .waiting)
+                CourierMarker(
+                    isPulsing: viewModel.phase == .goingOnline || viewModel.phase == .waiting,
+                    headingDegrees: viewModel.headingDegrees
+                )
             }
         }
-        .mapStyle(.standard(elevation: .flat))
+        .mapStyle(mapStyle)
         .mapControls {
             MapCompass()
             MapScaleView()
@@ -55,13 +90,21 @@ struct ContentView: View {
         .ignoresSafeArea()
     }
 
-    // MARK: - شريط الحالة العلوي
+    private var mapStyle: MapStyle {
+        switch MapStyleChoice(rawValue: mapStyleRaw) ?? .standard {
+        case .standard: return .standard(elevation: .flat)
+        case .satellite: return .imagery(elevation: .flat)
+        case .hybrid: return .hybrid(elevation: .flat)
+        }
+    }
+
+    // MARK: - شريط الحالة الزجاجي العلوي
 
     private var statusBar: some View {
         HStack(spacing: 16) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(viewModel.phase == .offline ? Color.secondary : Color.green)
+                    .fill(viewModel.phase == .offline ? Color.secondary : Color.brandBlue)
                     .frame(width: 10, height: 10)
                 Text(statusTitle)
                     .font(.headline)
@@ -69,14 +112,13 @@ struct ContentView: View {
             Spacer()
             if viewModel.phase != .offline {
                 stat(icon: "clock", value: timeText)
-                stat(icon: "eurosign.circle", value: money(viewModel.earnings))
+                stat(icon: "eurosign.circle", value: moneyText(viewModel.earnings))
                 stat(icon: "bag.fill", value: "\(viewModel.deliveries)")
             }
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 52)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .glassSurface(cornerRadius: 16)
     }
 
     private var statusTitle: String {
@@ -107,7 +149,7 @@ struct ContentView: View {
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: - البطاقة السفلية حسب المرحلة
+    // MARK: - البطاقة الزجاجية السفلية حسب المرحلة
 
     private var bottomCard: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -144,21 +186,20 @@ struct ContentView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: .black.opacity(0.15), radius: 16, y: 6)
+        .glassSurface(cornerRadius: 24)
         .animation(.easeInOut(duration: 0.3), value: viewModel.phase)
     }
 
     private var offlineContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("المندوب")
+                Text("مرحبًا \(courierName)")
                     .font(.title2.bold())
                 Text("ابدأ العمل ليصلك أول طلب توصيل.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            PrimaryButton(title: "بدء العمل", systemImage: "play.fill", color: .green) {
+            PrimaryButton(title: "بدء العمل", systemImage: "play.fill") {
                 viewModel.startWork()
             }
         }
@@ -184,7 +225,7 @@ struct ContentView: View {
             HStack(spacing: 12) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.title3)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color.brandBlue)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("بانتظار طلب جديد")
                         .font(.headline)
@@ -194,9 +235,20 @@ struct ContentView: View {
                 }
                 Spacer()
             }
-            SecondaryButton(title: "إنهاء العمل", color: .red) {
+            shiftSummaryRow
+            SecondaryButton(title: "إنهاء العمل", isDestructive: true) {
                 viewModel.endWork()
             }
+        }
+    }
+
+    /// ملخص الوردية: أرباح، إكراميات، كيلومترات، طلبات.
+    private var shiftSummaryRow: some View {
+        HStack(spacing: 8) {
+            chip(icon: "eurosign.circle.fill", value: moneyText(viewModel.earnings))
+            chip(icon: "heart.fill", value: moneyText(viewModel.tipsEarned))
+            chip(icon: "road.lanes", value: String(format: "%.1f كم", viewModel.shiftKilometers))
+            chip(icon: "bag.fill", value: "\(viewModel.deliveries)")
         }
     }
 
@@ -214,38 +266,79 @@ struct ContentView: View {
                     chip(icon: "point.topleft.down.to.point.bottomright.curvepath",
                          value: String(format: "%.1f كم", order.distanceKm))
                     chip(icon: "clock", value: "\(order.etaMinutes) دقيقة")
-                    chip(icon: "eurosign.circle.fill", value: money(order.pay))
+                }
+                // تفصيل الأجر: توصيل + إكرامية = المجموع.
+                VStack(spacing: 6) {
+                    payRow(label: "أجر التوصيل", value: order.basePay)
+                    payRow(label: "إكرامية", value: order.tip)
+                    Divider()
+                    HStack {
+                        Text("المجموع")
+                            .font(.headline)
+                        Spacer()
+                        Text(verbatim: moneyText(order.totalPay))
+                            .font(.headline)
+                            .foregroundStyle(Color.brandBlue)
+                            .monospacedDigit()
+                    }
                 }
             }
             HStack(spacing: 12) {
-                PrimaryButton(title: "قبول", systemImage: "checkmark", color: .green) {
+                PrimaryButton(title: "قبول", systemImage: "checkmark") {
                     viewModel.acceptOrder()
                 }
-                SecondaryButton(title: "رفض", color: .red) {
+                SecondaryButton(title: "رفض", isDestructive: true) {
                     viewModel.rejectOrder()
                 }
             }
         }
     }
 
+    private func payRow(label: String, value: Double) -> some View {
+        HStack {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(verbatim: moneyText(value))
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+        }
+    }
+
     private func ridingContent(title: String, subtitle: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "figure.outdoor.cycle")
-                .font(.title2)
-                .foregroundStyle(Color.accentColor)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.headline)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.subheadline)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: "figure.outdoor.cycle")
+                    .font(.title2)
+                    .foregroundStyle(Color.brandBlue)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.headline)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(verbatim: String(format: "%.1f كم", viewModel.remainingKm))
+                        .font(.headline)
+                        .monospacedDigit()
+                    Text("\(viewModel.remainingMinutes) دقيقة متبقية")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            Spacer()
-            ProgressView()
+            ProgressView(value: viewModel.legProgress)
+                .tint(.brandBlue)
+            HStack(spacing: 8) {
+                chip(icon: "road.lanes",
+                     value: String(format: "قطعت %.1f كم", viewModel.shiftKilometers))
+                chip(icon: "clock", value: timeText)
+            }
         }
-        .frame(minHeight: 50)
     }
 
     private func arrivedContent(
@@ -264,7 +357,7 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            PrimaryButton(title: buttonTitle, systemImage: "checkmark.circle.fill", color: .green, action: action)
+            PrimaryButton(title: buttonTitle, systemImage: "checkmark.circle.fill", action: action)
         }
     }
 
@@ -273,23 +366,29 @@ struct ContentView: View {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.largeTitle)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color.brandBlue)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("تم التسليم")
                         .font(.title3.bold())
                     if let order = viewModel.order {
-                        Text(verbatim: "+\(money(order.pay))")
+                        Text(verbatim: "+\(moneyText(order.totalPay))")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
+                        if order.tip > 0 {
+                            Text(verbatim: "منها إكرامية \(moneyText(order.tip))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 Spacer()
             }
+            shiftSummaryRow
             HStack(spacing: 12) {
-                PrimaryButton(title: "طلب جديد", systemImage: "arrow.clockwise", color: .green) {
+                PrimaryButton(title: "طلب جديد", systemImage: "arrow.clockwise") {
                     viewModel.nextOrder()
                 }
-                SecondaryButton(title: "إنهاء العمل", color: .red) {
+                SecondaryButton(title: "إنهاء العمل", isDestructive: true) {
                     viewModel.endWork()
                 }
             }
@@ -305,11 +404,7 @@ struct ContentView: View {
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 12)
         .frame(minHeight: 36)
-        .background(Color.secondary.opacity(0.12), in: Capsule())
-    }
-
-    private func money(_ value: Double) -> String {
-        String(format: "%.2f €", value)
+        .background(Color.brandBlue.opacity(0.12), in: Capsule())
     }
 }
 
